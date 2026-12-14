@@ -1,10 +1,13 @@
 package com.ssok.server.domain.ai.controller;
 
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -21,9 +24,9 @@ import com.ssok.server.domain.ai.dto.SummaryRequest;
 import com.ssok.server.domain.bookmark.entity.Bookmark;
 import com.ssok.server.domain.bookmark.repository.BookmarkRepository;
 import com.ssok.server.domain.space.entity.Space;
-import com.ssok.server.domain.space.entity.SpaceType;
 import com.ssok.server.domain.space.entity.SpaceMember;
 import com.ssok.server.domain.space.entity.SpaceRole;
+import com.ssok.server.domain.space.entity.SpaceType;
 import com.ssok.server.domain.space.repository.SpaceMemberRepository;
 import com.ssok.server.domain.space.repository.SpaceRepository;
 import com.ssok.server.domain.user.entity.User;
@@ -74,14 +77,25 @@ class AiControllerTest {
 
     private Bookmark spring;
     private Bookmark github;
+    private Bookmark othersBookmark;
+    private Space space;
+    private Space othersSpace;
 
     @BeforeEach
     void setUp() {
         User owner = userRepository.save(
                 User.builder().email("ai-test@ssok.com").password("encoded").name("tester").build());
-        Space space = spaceRepository.save(
+        space = spaceRepository.save(
                 Space.builder().name("AI 테스트 스페이스").type(SpaceType.PERSONAL).owner(owner).build());
         spaceMemberRepository.save(SpaceMember.builder().space(space).user(owner).role(SpaceRole.OWNER).build());
+
+        User other = userRepository.save(
+                User.builder().email("ai-other@ssok.com").password("encoded").name("other").build());
+        othersSpace = spaceRepository.save(
+                Space.builder().name("다른 사람 스페이스").type(SpaceType.PERSONAL).owner(other).build());
+        spaceMemberRepository.save(
+                SpaceMember.builder().space(othersSpace).user(other).role(SpaceRole.OWNER).build());
+        othersBookmark = saveAnalyzedBookmark("https://secret.example", "secret", "남의 북마크", othersSpace);
 
         spring = saveAnalyzedBookmark("https://spring.io", "spring.io", "Java 웹 프레임워크", space);
         github = saveAnalyzedBookmark("https://github.com", "github.com", "코드 호스팅 서비스", space);
@@ -161,6 +175,93 @@ class AiControllerTest {
         mockMvc.perform(get("/api/ai/recommend").param("bookmarkId", String.valueOf(pending.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void 남의_스페이스_북마크는_재분석을_요청할_수_없다() throws Exception {
+        mockMvc.perform(post("/api/ai/summary")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SummaryRequest(othersBookmark.getId()))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 스페이스를_지정하지_않으면_내가_속한_스페이스_전체를_AI에_전달한다() throws Exception {
+        given(aiServerClient.search(anyString(), anyInt(), anyList())).willReturn(List.of());
+
+        mockMvc.perform(post("/api/ai/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SemanticSearchRequest("자바"))))
+                .andExpect(status().isOk());
+
+        verify(aiServerClient).search(eq("자바"), anyInt(), eq(List.of(space.getId())));
+    }
+
+    @Test
+    void 스페이스를_지정하면_그_스페이스만_AI에_전달한다() throws Exception {
+        given(aiServerClient.search(anyString(), anyInt(), anyList())).willReturn(List.of());
+
+        mockMvc.perform(post("/api/ai/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SemanticSearchRequest("자바", space.getId()))))
+                .andExpect(status().isOk());
+
+        verify(aiServerClient).search(eq("자바"), anyInt(), eq(List.of(space.getId())));
+    }
+
+    @Test
+    void 권한_없는_스페이스를_지정해_검색하면_403을_반환한다() throws Exception {
+        mockMvc.perform(post("/api/ai/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new SemanticSearchRequest("자바", othersSpace.getId()))))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(aiServerClient);
+    }
+
+    @Test
+    void 존재하지_않는_스페이스를_지정해_검색하면_404를_반환한다() throws Exception {
+        mockMvc.perform(post("/api/ai/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SemanticSearchRequest("자바", 999_999L))))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void AI가_범위_밖_북마크를_돌려줘도_결과에서_제외한다() throws Exception {
+        given(aiServerClient.search(anyString(), anyInt(), anyList())).willReturn(List.of(
+                new Result(othersBookmark.getId(), 0.99),
+                new Result(spring.getId(), 0.7)));
+
+        mockMvc.perform(post("/api/ai/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SemanticSearchRequest("아무거나"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].bookmarkId").value(spring.getId()));
+    }
+
+    @Test
+    void 속한_스페이스가_없으면_AI를_호출하지_않고_0건을_반환한다() throws Exception {
+        User lonely = userRepository.save(
+                User.builder().email("ai-lonely@ssok.com").password("encoded").name("lonely").build());
+        String token = testSessions.open(lonely.getId()).accessToken();
+
+        mockMvc.perform(post("/api/ai/search")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SemanticSearchRequest("아무거나"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        verify(aiServerClient, never()).search(anyString(), anyInt(), anyList());
+    }
+
+    @Test
+    void 남의_스페이스_북마크로_추천을_요청하면_403을_반환한다() throws Exception {
+        mockMvc.perform(get("/api/ai/recommend").param("bookmarkId", String.valueOf(othersBookmark.getId())))
+                .andExpect(status().isForbidden());
     }
 
     private Bookmark saveAnalyzedBookmark(String url, String title, String summary, Space space) {

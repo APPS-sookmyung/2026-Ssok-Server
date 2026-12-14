@@ -275,6 +275,41 @@ class FileIntegrationTest {
         assertThat(ROOT.resolve(intent.getObjectKey())).doesNotExist();
     }
 
+    @Test
+    void movingFileUpdatesDownloadScopeClearsFolderAndSurvivesOldSpaceDeletion() throws Exception {
+        tx.executeWithoutResult(status -> membership(spaces.findById(otherSpaceId).orElseThrow(), editor, SpaceRole.EDITOR));
+        String response = upload(editor, "BOOKMARK", libraryId, pdf("move.pdf"));
+        Long id = number(response, "$.data.fileId"), bookmarkId = number(response, "$.data.bookmarkId");
+        mvc.perform(patch("/api/bookmarks/move").with(as(editor)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "],\"targetSpaceId\":" + otherSpaceId + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.count").value(1));
+        mvc.perform(get("/api/files/{id}", id).with(as(outsider)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.spaceId").value(otherSpaceId))
+                .andExpect(jsonPath("$.data.libraryId").isEmpty());
+        mvc.perform(get("/api/files/{id}/download", id).with(as(viewer))).andExpect(status().isForbidden());
+        spaceService.delete(owner.getId(), spaceId);
+        mvc.perform(get("/api/files/{id}/download", id).with(as(outsider)))
+                .andExpect(status().isOk()).andExpect(content().bytes(PDF));
+        mvc.perform(post("/api/bookmarks/bulk-delete").with(as(editor)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "]}"))
+                .andExpect(status().isOk());
+        assertThat(files.findById(id)).isEmpty();
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void bulkDeleteChecksEverySpaceBeforeDeletingAnyFile() throws Exception {
+        String response = upload(editor, "BOOKMARK", libraryId, pdf("keep.pdf"));
+        Long id = number(response, "$.data.fileId"), bookmarkId = number(response, "$.data.bookmarkId");
+        Long otherBookmark = tx.execute(status -> bookmarks.saveAndFlush(Bookmark.builder()
+                .space(spaces.findById(otherSpaceId).orElseThrow()).title("private").url("https://example.com/private").build()).getId());
+        mvc.perform(post("/api/bookmarks/bulk-delete").with(as(editor)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "," + otherBookmark + "]}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/files/{id}/download", id).with(as(editor)))
+                .andExpect(status().isOk()).andExpect(content().bytes(PDF));
+    }
+
     private String upload(User user, String purpose, Long library, MockMultipartFile file) throws Exception {
         var request = multipart("/api/files").file(file).param("spaceId", spaceId.toString()).param("purpose", purpose).with(as(user));
         if (library != null) request.param("libraryId", library.toString());

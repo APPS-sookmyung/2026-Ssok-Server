@@ -30,6 +30,7 @@ public class SpaceService {
     private final SpaceMemberRepository spaceMemberRepository;
     private final BookmarkRepository bookmarkRepository;
     private final UserRepository userRepository;
+    private final com.ssok.server.domain.ai.vector.VectorSyncService vectorSyncService;
     private final SpaceAccessService spaceAccessService;
     private final com.ssok.server.domain.file.service.FileCleanupService fileCleanupService;
 
@@ -101,6 +102,10 @@ public class SpaceService {
         // 엔티티 삭제로 members/bookmarks에 REMOVE를 전파하고,
         // Bookmark의 ElementCollection인 bookmark_tags도 같은 트랜잭션에서 삭제한다.
         // 벌크 DELETE는 JPA 연쇄 삭제를 생략하므로 사용하지 않는다.
+        var vectorIds = bookmarkRepository.findAllBySpaceIdIn(List.of(spaceId)).stream()
+                .filter(b -> b.getType() != com.ssok.server.domain.bookmark.entity.BookmarkType.FILE)
+                .map(com.ssok.server.domain.bookmark.entity.Bookmark::getId).toList();
+        vectorSyncService.enqueueDeletion(vectorIds);
         fileCleanupService.forSpace(spaceId);
         spaceRepository.delete(space);
     }

@@ -54,6 +54,8 @@ public class StoredFile {
         this.objectKey = objectKey;
     }
 
+    public void moveTo(Space target) { this.space = target; }
+
     public void attachBookmark(Bookmark bookmark) {
         this.bookmark = bookmark;
         bookmark.attachFile(this);

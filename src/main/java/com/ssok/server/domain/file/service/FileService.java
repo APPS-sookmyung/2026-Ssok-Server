@@ -50,7 +50,7 @@ public class FileService {
         StoredFile file = files.saveAndFlush(new StoredFile(space, userId, purpose, content.name(), content.contentType(),
                 content.bytes().length, storage.storageId(), key));
         if (purpose == FilePurpose.BOOKMARK) {
-            Bookmark bookmark = Bookmark.builder().space(space).title(content.name()).url("/api/files/" + file.getId() + "/download").build();
+            Bookmark bookmark = Bookmark.builder().space(space).savedBy(entityManager.getReference(com.ssok.server.domain.user.entity.User.class, userId)).title(content.name()).url("/api/files/" + file.getId() + "/download").build();
             bookmark.markAsFile();
             bookmark.changeLibrary(library);
             bookmarks.saveAndFlush(bookmark);

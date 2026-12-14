@@ -264,6 +264,30 @@ class AccountIntegrationTest {
         assertThat(remainingOwner).isEqualTo(teamOwner.getId());
     }
 
+    @Test void deletionCleansTeamConversationAndAnonymizesSharedBookmarkAndComment() throws Exception {
+        Long[] ids = tx.execute(status -> {
+            var bookmark = new com.ssok.server.domain.bookmark.entity.Bookmark("https://example.com/shared", "shared",
+                    spaces.findById(teamId).orElseThrow(), subject);
+            entityManager.persist(bookmark);
+            var comment = com.ssok.server.domain.comment.entity.Comment.builder().bookmark(bookmark).author(subject).content("keep").build();
+            entityManager.persist(comment);
+            var conversation = new com.ssok.server.domain.conversation.entity.Conversation(subject, "private question");
+            entityManager.persist(conversation);
+            var message = com.ssok.server.domain.conversation.entity.ConversationMessage.assistant(conversation, "result", false, List.of(bookmark.getId()));
+            entityManager.persist(message);
+            entityManager.flush();
+            return new Long[]{bookmark.getId(), comment.getId(), conversation.getId(), message.getId()};
+        });
+        deleteAccount(sessions.open(subject.getId()));
+        assertThat(jdbc.queryForObject("select saved_by_user_id from bookmarks where id=?", Long.class, ids[0])).isNull();
+        assertThat(jdbc.queryForObject("select author_id from comments where id=?", Long.class, ids[1])).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from conversations where id=?", Long.class, ids[2])).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from conversation_messages where id=?", Long.class, ids[3])).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from conversation_message_bookmarks where message_id=?", Long.class, ids[3])).isZero();
+    }
+
+    @Autowired jakarta.persistence.EntityManager entityManager;
+
     private void deleteAccount(SessionService.Tokens pair) throws Exception {
         mvc.perform(delete("/api/users/me").header("Authorization", bearer(pair)).contentType("application/json").content("{\"password\":\"test-password\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.accountDeleted").value(true));

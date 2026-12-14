@@ -93,6 +93,16 @@ public class SpaceAccessService {
         return List.of(spaceId);
     }
 
+    /** Compatibility for the teammate APIs: read membership, not write permission. */
+    public void validateMember(Long spaceId, Long userId) {
+        if (!spaceRepository.existsById(spaceId)) throw new SpaceNotFoundException("space not found");
+        requireMember(userId, spaceId);
+    }
+
+    public List<Long> resolveSearchScope(Long userId, Long spaceId) {
+        return resolveSearchSpaceIds(userId, spaceId);
+    }
+
     private void requireUserId(Long userId) {
         if (userId == null) {
             throw new UnauthenticatedException("authentication required");

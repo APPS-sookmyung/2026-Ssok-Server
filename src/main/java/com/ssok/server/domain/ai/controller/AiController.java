@@ -1,7 +1,7 @@
 package com.ssok.server.domain.ai.controller;
 
-import com.ssok.server.common.response.ApiResponse;
 import com.ssok.server.common.exception.UnauthenticatedException;
+import com.ssok.server.common.response.ApiResponse;
 import com.ssok.server.domain.ai.dto.SemanticSearchRequest;
 import com.ssok.server.domain.ai.dto.SimilarBookmarkResponse;
 import com.ssok.server.domain.ai.dto.SummaryRequest;
@@ -40,12 +40,14 @@ public class AiController {
                 .body(ApiResponse.success(HttpStatus.ACCEPTED.value(), "analysis requested", response));
     }
 
-    @Operation(summary = "의미 기반 검색", description = "사용자가 입력한 자연어와 의미적으로 가장 유사한 저장 사이트 검색")
+    @Operation(summary = "의미 기반 검색",
+            description = "사용자가 입력한 자연어와 의미적으로 가장 유사한 저장 사이트 검색. "
+                    + "spaceId를 생략하면 내가 속한 모든 스페이스, 지정하면 그 스페이스에서만 검색 (권한 없으면 403)")
     @PostMapping("/search")
     public ResponseEntity<ApiResponse<List<SimilarBookmarkResponse>>> search(
             @RequestBody @Valid SemanticSearchRequest request, Authentication authentication) {
-        List<SimilarBookmarkResponse> response = aiService.search(
-                requireUserId(authentication), request.query(), request.spaceId());
+        List<SimilarBookmarkResponse> response =
+                aiService.search(requireUserId(authentication), request.query(), request.spaceId());
 
         return ResponseEntity.ok(ApiResponse.success(HttpStatus.OK.value(), "semantic search completed", response));
     }
@@ -61,9 +63,10 @@ public class AiController {
     }
 
     private Long requireUserId(Authentication authentication) {
-        if (authentication == null || !(authentication.getPrincipal() instanceof Long userId)) {
+        if (authentication == null || authentication.getPrincipal() == null) {
             throw new UnauthenticatedException("authentication required");
         }
-        return userId;
+
+        return (Long) authentication.getPrincipal();
     }
 }

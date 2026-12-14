@@ -67,3 +67,6 @@ out/
 ### Secrets ###
 application-secret.properties
 .data/files/
+
+# docker compose 환경 변수
+.env

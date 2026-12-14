@@ -32,6 +32,7 @@ public class LibraryService {
     private final SpaceRepository spaces;
     private final SpaceAccessService access;
     private final EntityManager entityManager;
+    private final com.ssok.server.domain.comment.service.CommentService comments;
 
     @Transactional
     public LibraryResponse create(Long userId, Long spaceId, String name) {
@@ -79,22 +80,26 @@ public class LibraryService {
         readableSpace(userId, spaceId);
         find(spaceId, libraryId);
         var result = bookmarks.findAllBySpaceIdAndLibraryId(spaceId, libraryId, pageable(page, size, sort));
-        return new BookmarkListResponse(result.getContent().stream().map(BookmarkSummaryDto::from).toList(),
+        var stats = comments.statsFor(result.getContent().stream().map(Bookmark::getId).toList());
+        return new BookmarkListResponse(result.getContent().stream().map(BookmarkSummaryDto.withComments(stats)).toList(),
                 result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public BookmarkSummaryDto moveBookmark(Long userId, Long bookmarkId, Long libraryId) {
         Bookmark bookmark = bookmarks.findById(bookmarkId).orElseThrow(() -> new BookmarkNotFoundException("bookmark not found"));
-        writableSpace(userId, bookmark.getSpace().getId());
+        Long originalSpaceId = bookmark.getSpace().getId();
+        writableSpace(userId, originalSpaceId);
         try {
             entityManager.refresh(bookmark, LockModeType.PESSIMISTIC_WRITE);
         } catch (EntityNotFoundException e) {
             throw new BookmarkNotFoundException("bookmark not found");
         }
+        if (!originalSpaceId.equals(bookmark.getSpace().getId())) throw new InvalidRequestException("bookmark moved concurrently; retry the request");
         Library library = libraryId == null ? null : find(bookmark.getSpace().getId(), libraryId);
         bookmark.changeLibrary(library);
-        return BookmarkSummaryDto.from(bookmark);
+        return BookmarkSummaryDto.from(bookmark, comments.statsFor(List.of(bookmarkId))
+                .getOrDefault(bookmarkId, com.ssok.server.domain.comment.dto.CommentStats.EMPTY));
     }
 
     public static PageRequest pageable(int page, int size, String sort) {

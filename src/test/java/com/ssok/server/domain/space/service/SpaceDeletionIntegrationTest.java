@@ -19,7 +19,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @DataJpaTest
-@Import({SpaceService.class, SpaceAccessService.class, com.ssok.server.domain.file.service.FileCleanupService.class})
+@Import({SpaceService.class, SpaceAccessService.class, com.ssok.server.domain.file.service.FileCleanupService.class,
+        com.ssok.server.domain.ai.vector.VectorSyncService.class})
 class SpaceDeletionIntegrationTest {
 
     @Autowired private TestEntityManager entities;

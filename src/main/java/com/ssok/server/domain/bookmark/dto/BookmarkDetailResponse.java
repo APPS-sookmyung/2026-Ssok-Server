@@ -36,7 +36,18 @@ public record BookmarkDetailResponse(
         @Schema(description = "태그 목록")
         List<String> tags,
 
-        @Schema(description = "라이브러리 ID. 미분류는 null") Long libraryId,
+        @Schema(description = "스페이스 ID", example = "1")
+        Long spaceId,
+
+        @Schema(description = "스페이스 이름", example = "프론트엔드 스터디")
+        String spaceName,
+
+        @Schema(description = "저장한 사용자 (알 수 없으면 null)", nullable = true)
+        BookmarkSaverDto savedBy,
+
+        @Schema(description = "댓글 수", example = "3")
+        long commentCount,
+        Long libraryId,
         com.ssok.server.domain.bookmark.entity.BookmarkType type,
         Long fileId
 ) {
