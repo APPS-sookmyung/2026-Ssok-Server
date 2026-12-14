@@ -70,3 +70,5 @@ application-secret.properties
 
 # docker compose 환경 변수
 .env
+.deployed-image
+.deployed-image.tmp

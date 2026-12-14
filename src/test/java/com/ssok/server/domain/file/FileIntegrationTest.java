@@ -111,6 +111,8 @@ class FileIntegrationTest {
         String response = upload(editor, "BOOKMARK", libraryId, pdf("문서.pdf"));
         Long fileId = number(response, "$.data.fileId"), bookmarkId = number(response, "$.data.bookmarkId");
         assertThat(bookmarks.findById(bookmarkId).orElseThrow().getAnalysisStatus()).isEqualTo(AnalysisStatus.NOT_SUPPORTED);
+        mvc.perform(get("/api/bookmarks/analysis-status").param("ids", bookmarkId.toString()).with(as(viewer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].analysisStatus").value("NOT_SUPPORTED"));
         mvc.perform(get("/api/bookmarks/{id}", bookmarkId).with(as(viewer)))
                 .andExpect(jsonPath("$.data.type").value("FILE")).andExpect(jsonPath("$.data.fileId").value(fileId));
         mvc.perform(get("/api/files/{id}", fileId).with(as(viewer)))
@@ -308,6 +310,20 @@ class FileIntegrationTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/files/{id}/download", id).with(as(editor)))
                 .andExpect(status().isOk()).andExpect(content().bytes(PDF));
+    }
+
+    @Test
+    void sharingMixedFilesAndLinksIsRejectedWithoutPartialCopies() throws Exception {
+        tx.executeWithoutResult(status -> membership(spaces.findById(otherSpaceId).orElseThrow(), editor, SpaceRole.EDITOR));
+        String response = upload(editor, "BOOKMARK", null, pdf("not-shared.pdf"));
+        Long fileBookmark = number(response, "$.data.bookmarkId");
+        Long linkBookmark = tx.execute(status -> bookmarks.saveAndFlush(Bookmark.builder()
+                .space(spaces.findById(spaceId).orElseThrow()).savedBy(editor).title("link").url("https://example.com/link").build()).getId());
+        mvc.perform(post("/api/bookmarks/share").with(as(editor)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + linkBookmark + "," + fileBookmark + "],\"targetSpaceId\":" + otherSpaceId + "}"))
+                .andExpect(status().isBadRequest());
+        assertThat(bookmarks.countBySpaceId(otherSpaceId)).isZero();
+        verifyNoInteractions(ai);
     }
 
     private String upload(User user, String purpose, Long library, MockMultipartFile file) throws Exception {

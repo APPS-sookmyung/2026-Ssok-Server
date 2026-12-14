@@ -2,6 +2,7 @@ package com.ssok.server.domain.bookmark.controller;
 
 import com.ssok.server.common.exception.UnauthenticatedException;
 import com.ssok.server.common.response.ApiResponse;
+import com.ssok.server.domain.bookmark.dto.AnalysisStatusDto;
 import com.ssok.server.domain.bookmark.dto.BookmarkBulkDeleteRequest;
 import com.ssok.server.domain.bookmark.dto.BookmarkBulkResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkDetailResponse;
@@ -10,6 +11,8 @@ import com.ssok.server.domain.bookmark.dto.BookmarkLookupDto;
 import com.ssok.server.domain.bookmark.dto.BookmarkMoveRequest;
 import com.ssok.server.domain.bookmark.dto.BookmarkSaveRequest;
 import com.ssok.server.domain.bookmark.dto.BookmarkSaveResponse;
+import com.ssok.server.domain.bookmark.dto.BookmarkShareRequest;
+import com.ssok.server.domain.bookmark.dto.BookmarkShareResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkSort;
 import com.ssok.server.domain.bookmark.dto.BookmarkSummaryDto;
 import com.ssok.server.domain.bookmark.service.BookmarkService;
@@ -81,6 +84,18 @@ public class BookmarkController {
                 ApiResponse.success(HttpStatus.OK.value(), "recent bookmarks retrieved successfully", response));
     }
 
+    @Operation(summary = "분석 상태 확인",
+            description = "저장 직후(202) 분석이 끝났는지 확인. PENDING인 카드가 있는 동안 3초 간격으로 호출하고, "
+                    + "SUCCESS·FAILED·NOT_SUPPORTED가 되면 멈춘다. 한 번에 최대 50개. 삭제됐거나 볼 수 없는 북마크는 결과에서 빠짐")
+    @GetMapping("/analysis-status")
+    public ResponseEntity<ApiResponse<List<AnalysisStatusDto>>> analysisStatuses(
+            @Parameter(description = "북마크 ID 목록 (쉼표 구분)", example = "15,16,17") @RequestParam List<Long> ids,
+            Authentication authentication) {
+        List<AnalysisStatusDto> response = bookmarkService.analysisStatuses(requireUserId(authentication), ids);
+
+        return ResponseEntity.ok(ApiResponse.success(HttpStatus.OK.value(), "analysis statuses retrieved", response));
+    }
+
     @Operation(summary = "저장 여부 확인",
             description = "내가 속한 스페이스에 이 URL이 이미 저장돼 있는지 조회 (브라우저 확장 프로그램용). 없으면 빈 목록")
     @GetMapping("/lookup")
@@ -111,6 +126,20 @@ public class BookmarkController {
                 requireUserId(authentication), request.bookmarkIds(), request.targetSpaceId());
 
         return ResponseEntity.ok(ApiResponse.success(HttpStatus.OK.value(), "bookmarks moved successfully", response));
+    }
+
+    @Operation(summary = "저장 사이트 공유",
+            description = "선택한 사이트를 다른 스페이스(예: 개인 → 팀)에 복사. 원본은 그대로 남음. "
+                    + "원본·대상 스페이스 모두 OWNER/EDITOR여야 하며, 파일 북마크는 미지원(400). 하나라도 없거나 권한이 없으면 아무것도 공유하지 않음. "
+                    + "대상 스페이스에 같은 URL이 있으면 건너뜀. 복사본은 원본의 요약·태그를 보여주며 AI 분석이 새로 진행됨(PENDING)")
+    @PostMapping("/share")
+    public ResponseEntity<ApiResponse<BookmarkShareResponse>> share(
+            @RequestBody @Valid BookmarkShareRequest request, Authentication authentication) {
+        BookmarkShareResponse response =
+                bookmarkService.share(requireUserId(authentication), request.bookmarkIds(), request.targetSpaceId());
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(HttpStatus.CREATED.value(), "bookmarks shared successfully", response));
     }
 
     @Operation(summary = "저장 사이트 삭제", description = "저장된 사이트 삭제")

@@ -17,7 +17,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface BookmarkRepository extends JpaRepository<Bookmark, Long> {
 
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findAllBySpaceIdAndLibraryId(Long spaceId, Long libraryId, Pageable pageable);
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findAllBySpaceIdAndLibraryIsNull(Long spaceId, Pageable pageable);
     long countByLibraryId(Long libraryId);
 
@@ -35,12 +37,13 @@ public interface BookmarkRepository extends JpaRepository<Bookmark, Long> {
 
 
     List<Bookmark> findAllByIdInAndSpaceIdIn(List<Long> ids, List<Long> spaceIds);
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findBySpaceIdInAndTagsContaining(List<Long> spaceIds, String tag, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"space", "savedBy"})
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findAllBySpaceId(Long spaceId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"space", "savedBy"})
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findBySpaceIdIn(Collection<Long> spaceIds, Pageable pageable);
 
     long countBySpaceId(Long spaceId);
@@ -50,10 +53,13 @@ public interface BookmarkRepository extends JpaRepository<Bookmark, Long> {
     @EntityGraph(attributePaths = "space")
     List<Bookmark> findWithSpaceByIdIn(Collection<Long> ids);
 
+    @Query("select b.url from Bookmark b where b.space.id = :spaceId and b.url in :urls")
+    List<String> findExistingUrls(@Param("spaceId") Long spaceId, @Param("urls") Collection<String> urls);
+
     @EntityGraph(attributePaths = "space")
     List<Bookmark> findByUrlInAndSpaceIdInOrderByIdDesc(Collection<String> urls, Collection<Long> spaceIds);
 
-    @EntityGraph(attributePaths = {"space", "savedBy"})
+    @EntityGraph(attributePaths = {"space", "savedBy", "file"})
     Page<Bookmark> findByTagsContainingAndSpaceIdIn(String tag, Collection<Long> spaceIds, Pageable pageable);
 
     @Query("select b.space.id from Bookmark b where b.id = :id")

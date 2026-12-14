@@ -146,10 +146,35 @@ public class Bookmark {
         return analysisSpaceId != null && !analysisSpaceId.equals(space.getId());
     }
 
+    /**
+     * 다른 스페이스로 공유할 복사본. 원본의 분석 결과를 미리 보여주되,
+     * 대상 스페이스용 벡터가 따로 필요하므로 새 분석 요청 상태(PENDING)로 만든다.
+     */
+    public Bookmark copyTo(Space target, User sharer) {
+        if (type == BookmarkType.FILE) {
+            throw new com.ssok.server.common.exception.InvalidRequestException("file bookmarks cannot be shared yet");
+        }
+        Bookmark copy = new Bookmark(url, title, target, sharer);
+        if (summary != null || category != null || !tags.isEmpty()) {
+            copy.completeAnalysis(summary, category, tags);
+            copy.requestAnalysis();
+        }
+        return copy;
+    }
+
     public void moveTo(Space target) {
         this.library = null;
         this.space = target;
         if (file != null) file.moveTo(target);
+    }
+
+    /**
+     * 아직 시간 초과 전인 분석이 진행 중인지.
+     */
+    public boolean isAnalysisInProgress(java.time.Duration timeout) {
+        return analysisStatus == AnalysisStatus.PENDING
+                && analysisRequestedAt != null
+                && analysisRequestedAt.isAfter(LocalDateTime.now().minus(timeout));
     }
 
     public boolean isCurrentAnalysisRequest(String requestId) {

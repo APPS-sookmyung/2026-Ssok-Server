@@ -1,14 +1,14 @@
 # SSok 백엔드 API 명세서
 
-> **2026-12-14 통합 작업 안내:** 아래 본문은 #19 기준 명세입니다. #11과 결합한 로컬 변경의 추가 API·필드·권한 및 DB 적용 순서는 [통합 계약](team-backend-integration.md)을 먼저 확인하세요. 아래 경로 수와 미구현 표시는 통합 전 기준입니다.
+> **2026-12-14 통합 기준:** `fix/integrate-team-backend` 로컬 코드입니다. [북마크·댓글·AI·대화 상세](bookmark-ai-api-documentation.md)와 [통합·DB 적용 순서](team-backend-integration.md)를 함께 확인하세요. GitHub 병합·배포 완료를 뜻하지 않습니다.
 
 > 📌 **프론트·Spring·AI 연결 명세** (담당: 백엔드 팀)
 >
-> 기준일: **2026-11-23**. 서버 저장소의 **`feat/onboarding-account` 현재 로컬 코드(미커밋 변경 포함)** 기준입니다.
+> 기준일: **2026-12-14**. #11~#18·#19 및 #20 SQL을 결합한 로컬 코드 기준입니다.
 > `develop`·운영 배포 반영 여부를 뜻하지 않습니다. 코드·테스트로 확인된 계약과 협의·연동 대기 사항을 구분합니다.
 >
 > 구성은 공유받은 [AI API 명세](https://app.notion.com/p/AI-API-3ea6f13325d9807d9002d4060ee577ff)의 전체 흐름·협의 사항·표·검증 항목 형식을 참고했습니다.
-> 업무 API는 **48개 동작, 호환 경로를 포함한 49개 HTTP 경로 조합**입니다. 아래 API 번호와 상세 번호를 함께 확인합니다.
+> 업무 API는 **63개 동작, 호환 경로를 포함한 64개 HTTP 메서드·경로 조합**입니다. 아래 API 번호와 상세 번호를 함께 확인합니다.
 
 ## 1. 전체 흐름
 
@@ -41,12 +41,11 @@ sequenceDiagram
     F->>S: POST /api/bookmarks
     S->>D: 권한·폴더 소속 확인 후 LINK·PENDING 저장
     S-->>F: 202 저장 완료·분석 대기
-    Note over S,A: DB 커밋 후 비동기 요청. 현재 분석 요청 필드는 미완성
-    S->>A: POST /api/v1/ai/analyze (bookmark_id, url)
-    Note over S,A: callback_url·space_id·saved_at 전달은 추가 구현 필요
+    Note over S,A: DB 커밋 후 비동기 요청
+    S->>A: analyze (bookmark_id, url, space_id, saved_at, callback_url, analysis_request_id)
     alt AI가 요청을 접수하고 분석을 완료
         A->>S: POST /api/v1/bookmarks/ai-result
-        S->>D: 요약·카테고리·태그·SUCCESS/FAILED 반영
+        S->>D: 최신 요청의 제목·요약·카테고리·태그·상태 반영
     else 필수 필드 불일치 등으로 분석 요청 실패
         S->>D: FAILED로 변경
     end
@@ -54,7 +53,8 @@ sequenceDiagram
 ```
 
 202는 **MySQL 저장 및 비동기 작업 요청**의 의미입니다. 실제 AI 접수·완료를 보장하지 않습니다.
-AI 요청 실패를 감지하면 FAILED로 변경합니다. 상태가 바뀌지 않는 장기 PENDING의 자동 시간 초과 처리는 미구현입니다.
+AI 요청 실패는 FAILED로 변경합니다. 기본 10분 지난 PENDING도 정기 점검 시 FAILED로 변경합니다.
+프론트는 분석 상태 API를 폴링하며 SUCCESS·FAILED·NOT_SUPPORTED에서 멈춥니다.
 
 ### 1-3. 초대·파일·삭제
 
@@ -162,7 +162,7 @@ AI에 보낼 최초 saved_at의 오프셋 포함 규격은 실제 분석 요청 
 | SpaceType | PERSONAL / TEAM | 개인 / 팀 공간 |
 | 초대 상태 | PENDING / ACCEPTED / CANCELLED / EXPIRED | EXPIRED는 만료 시각으로 계산하는 응답 상태 |
 | 초대 delivery | PENDING / SENT / FAILED | 별도 메일 발송 상태. SENT는 SMTP 접수이며 받은편지함 도착 보장 아님 |
-| FilePurpose | BOOKMARK / CHAT_ATTACHMENT | 공유 가능한 파일 북마크 / 업로더 개인 대화 첨부 |
+| FilePurpose | BOOKMARK / CHAT_ATTACHMENT | 공간 멤버가 읽는 파일 북마크 / 업로더 개인 대화 첨부. 파일 복사는 미지원 |
 
 AI 문서의 PROCESSING과 Spring의 PENDING은 같은 문자열이 아닙니다. Spring 화면 상태는 위 enum을 사용합니다.
 
@@ -224,6 +224,12 @@ AI 문서의 PROCESSING과 Spring의 PENDING은 같은 문자열이 아닙니다
 | B03 | 상세·방문 기록 | GET | `/api/bookmarks/{bookmarkId}` | 참여 역할 전체 | 200 | BookmarkDetailResponse |
 | B04 | 삭제 | DELETE | `/api/bookmarks/{bookmarkId}` | OWNER·EDITOR | 200 | true |
 | B05 | 폴더 이동·미분류 | PATCH | `/api/bookmarks/{bookmarkId}/library` | OWNER·EDITOR | 200 | BookmarkSummaryDto |
+| B06 | 최근 목록 | GET | `/api/bookmarks/recent` | 참여 역할 전체 | 200 | BookmarkSummaryDto[] |
+| B07 | 저장 여부 | GET | `/api/bookmarks/lookup` | 참여 역할 전체 | 200 | BookmarkLookupDto[] |
+| B08 | 다중 삭제 | POST | `/api/bookmarks/bulk-delete` | OWNER·EDITOR | 200 | BookmarkBulkResponse |
+| B09 | 공간 이동 | PATCH | `/api/bookmarks/move` | 원본·대상 OWNER·EDITOR | 200 | BookmarkBulkResponse |
+| B10 | 링크 공유·복사 | POST | `/api/bookmarks/share` | 원본·대상 OWNER·EDITOR | 201 | BookmarkShareResponse |
+| B11 | 분석 상태 | GET | `/api/bookmarks/analysis-status` | 참여 역할 전체 | 200 | AnalysisStatusDto[] |
 
 ### 3-5. 파일·알림
 
@@ -245,9 +251,23 @@ AI 문서의 PROCESSING과 Spring의 PENDING은 같은 문자열이 아닙니다
 | T01 | 태그 목록 | GET | `/api/tags` | 허용된 OWNER·EDITOR 공간 | 200 | TagDto[] |
 | T02 | 태그의 북마크 | GET | `/api/tags/{tagName}/bookmarks` | 허용된 OWNER·EDITOR 공간 | 200 | TagBookmarkListResponse |
 | AI01 | 링크 재분석 | POST | `/api/ai/summary` | OWNER·EDITOR | 202 | SummaryResponse |
-| AI02 | 의미 검색 | POST | `/api/ai/search` | 허용된 OWNER·EDITOR 공간 | 200 | SimilarBookmarkResponse[] |
+| AI02 | 의미 검색 | POST | `/api/ai/search` | 허용된 OWNER·EDITOR 공간 | 200 | SemanticSearchResponse |
 | AI03 | 유사 링크 추천 | GET | `/api/ai/recommend` | 대상 공간 OWNER·EDITOR | 200 | SimilarBookmarkResponse[] |
 | C01 | AI 결과 수신 | POST | `/api/v1/bookmarks/ai-result` | AI 콜백 시크릿 | 200 | 없음 |
+
+### 3-7. 댓글·대화
+
+| 번호 | 기능 | Method | Path | 권한 | 성공 | data |
+|---|---|---|---|---|---|---|
+| CM01 | 댓글 목록 | GET | `/api/bookmarks/{bookmarkId}/comments` | 참여 역할 전체 | 200 | CommentListResponse |
+| CM02 | 댓글 작성 | POST | `/api/bookmarks/{bookmarkId}/comments` | OWNER·EDITOR | 201 | CommentResponse |
+| CM03 | 댓글 수정 | PATCH | `/api/bookmarks/{bookmarkId}/comments/{commentId}` | 현재 쓰기 가능한 작성자 | 200 | CommentResponse |
+| CM04 | 댓글 삭제 | DELETE | `/api/bookmarks/{bookmarkId}/comments/{commentId}` | 현재 쓰기 가능한 작성자 | 200 | true |
+| CV01 | 새 대화 | POST | `/api/conversations` | 검색 가능 공간 | 201 | ChatResponse |
+| CV02 | 대화 이어가기 | POST | `/api/conversations/{conversationId}/messages` | 본인·검색 가능 공간 | 200 | ChatResponse |
+| CV03 | 보관함 목록·검색 | GET | `/api/conversations` | 본인 | 200 | ConversationListResponse |
+| CV04 | 대화 복원 | GET | `/api/conversations/{conversationId}` | 본인 | 200 | ConversationDetailResponse |
+| CV05 | 대화 삭제 | DELETE | `/api/conversations/{conversationId}` | 본인 | 200 | true |
 
 ## 4. API별 상세
 
@@ -393,7 +413,7 @@ spaceName·type 필수·비어 있지 않음, description은 선택 문자열/nu
 `DELETE /api/spaces/{spaceId}` — OWNER, 본문 없음.
 200 data: true. 403: 비소유자. 404: 없는 공간.
 북마크·태그·폴더·멤버십·초대·파일 메타데이터를 삭제하고 물리 파일 정리를 예약합니다.
-일반 공간 삭제의 AI 벡터 동기화는 아직 연결되지 않았습니다. U05의 개인 공간 정리와 구분합니다.
+일반 공간 삭제는 LINK ID별 AI 벡터 삭제 작업도 예약합니다. 계정 삭제의 개인 공간 단위 정리와 함께 멱등 처리합니다.
 
 ### M01. 팀원 목록
 
@@ -516,58 +536,17 @@ query: page=0, size=20, sort=recent. sort는 recent / oldest / title, 동률은 
 200 data: B02의 BookmarkListResponse. 빈 폴더는 content=[]·totalElements=0.
 400: 잘못된 페이지·크기·정렬. 403: 비멤버. 404: 폴더 없음.
 
-### B01. 링크 북마크 저장
+### B01~B04 / B06~B11. 북마크
 
-`POST /api/bookmarks` — OWNER·EDITOR.
+요청·응답 예시는 [북마크 API 상세](bookmark-ai-api-documentation.md#4-북마크-api)를 기준으로 합니다.
 
-| 필드 | 타입 | 필수 | 검사 |
-|---|---|---|---|
-| url | string | Y | 비어 있지 않은 URL |
-| spaceId | integer(int64) | Y | 존재·쓰기 권한 |
-| libraryId | integer(int64)/null | N | 양수, 같은 공간의 폴더. null/생략은 미분류 |
-
-본문: `{"url":"https://spring.io","spaceId":8,"libraryId":31}`.
-202 data: `{"bookmarkId":41,"title":"spring.io","analysisStatus":"PENDING","createdAt":"2026-11-23T12:00:00"}`.
-초기 제목은 URL 호스트를 사용합니다. AI 요청은 커밋 후 별도 실행됩니다.
-400: 잘못된 입력. 403: 권한 없음. 404: 공간·같은 공간의 폴더 없음.
-
-### B02. 북마크 목록·폴더 필터
-
-`GET /api/bookmarks?spaceId=8&page=0&size=20` — 참여 역할 전체.
-
-| query | 필수 | 기본·의미 |
-|---|---|---|
-| spaceId | Y | 대상 공간 |
-| page | N | 0 |
-| size | N | 20, 1~100 |
-| libraryId | N | 해당 폴더만 |
-| unclassified | N | false; true면 미분류만 |
-
-```json
-{"content":[{"bookmarkId":41,"title":"spring.io","summary":null,"visitCount":0,"lastVisitedAt":null,"category":null,"analysisStatus":"PENDING","tags":[],"libraryId":31,"type":"LINK","fileId":null}],"page":0,"size":20,"totalElements":1,"totalPages":1}
-```
-
-최근 저장 순·동률 ID 내림차순. 전체 조회는 FILE도 포함합니다.
-400: 페이지 오류, libraryId와 unclassified=true 동시 지정. 403: 비멤버. 404: 공간·폴더 없음.
-반환된 content 원소가 BookmarkSummaryDto입니다. **요약 목록에는 url·createdAt·저장자 이름 필드가 없습니다.**
-
-### B03. 북마크 상세·방문 기록
-
-`GET /api/bookmarks/{bookmarkId}` — 해당 공간 참여 역할 전체.
-
-```json
-{"bookmarkId":41,"title":"spring.io","url":"https://spring.io","summary":"예시 요약","visitCount":1,"createdAt":"2026-11-23T12:00:00","lastVisitedAt":"2026-11-23T12:05:00","category":"개발","analysisStatus":"SUCCESS","tags":["Spring"],"libraryId":31,"type":"LINK","fileId":null}
-```
-
-200. **권한 확인 후 visitCount·lastVisitedAt을 갱신하는 조회**입니다.
-403: 비멤버. 404: 북마크 없음. FILE의 url은 인증 다운로드 상대 경로이고 fileId가 존재합니다.
-
-### B04. 북마크 삭제
-
-`DELETE /api/bookmarks/{bookmarkId}` — OWNER·EDITOR, 다른 저장자의 자료도 가능.
-200 data: true. 403: 권한 없음. 404: 없는 북마크.
-태그·FILE 메타데이터도 삭제하고 물리 파일 정리를 예약합니다.
-일반 링크 북마크의 AI 벡터 삭제 연결은 아직 미완료입니다.
+- 링크 저장은 `url`, `spaceId` 필수, `title`, `libraryId` 선택이며 202를 반환합니다.
+- 카드·상세는 저장자·댓글 정보와 `libraryId`, `type`, `fileId`를 함께 반환합니다.
+- 목록은 팀원 정렬과 폴더/미분류 필터를 함께 사용합니다. 크기 1~100입니다.
+- 다중 삭제·공간 이동·공유는 원본·대상 쓰기 권한을 모두 검사하며 부분 처리하지 않습니다.
+- 공간 이동 시 기존 폴더를 해제하고 파일 메타데이터·다운로드 권한도 변경합니다.
+- 공유는 링크만 복사합니다. 파일이 섞이면 전체 400입니다. 같은 URL은 건너뜁니다.
+- 분석 상태는 최대 50개 ID를 조회합니다. `PENDING`만 폴링하며 `NOT_SUPPORTED`도 종료 상태입니다.
 
 ### B05. 폴더 이동·미분류 전환
 
@@ -676,61 +655,34 @@ spaceId 범위는 T01과 동일. tagName은 path에 URL 인코딩합니다.
 **전체 검색 결과가 0이면 404**입니다. 403: 지정 공간 권한 없음. 404: 공간 없음·허용 범위에 해당 태그 자료 없음.
 태그 API의 잘못된 숫자 범위·크기 한도 검증은 다른 목록 API와 아직 동일하지 않습니다(5-3절).
 
-### AI01. 링크 재분석 요청
+### AI01~AI03. 재분석·검색·추천
 
-`POST /api/ai/summary` — 대상 공간 OWNER·EDITOR.
-본문: `{"bookmarkId":41}`. bookmarkId 필수.
-202 data: `{"bookmarkId":41,"analysisStatus":"PENDING"}`.
-400: FILE·잘못된 본문. 403: 권한 없음. 404: 북마크 없음.
-요약 문자열을 동기 반환하는 API가 아닙니다. 커밋 후 AI 요청, 콜백 후 목록·상세를 재조회합니다.
+[AI API 상세](bookmark-ai-api-documentation.md#6-ai-api)를 참고합니다.
 
-### AI02. 의미 검색
-
-`POST /api/ai/search` — JWT.
-본문: `{"query":"전에 저장한 스프링 문서","spaceId":8}`.
-query는 필수·공백 불가, spaceId는 선택입니다. 프론트용 topK·날짜·libraryId 필드는 없습니다.
-
-```json
-[{"bookmarkId":41,"title":"Spring 문서","url":"https://spring.io","summary":"예시 요약","similarity":0.94}]
-```
-
-200. Spring이 권한 확인한 space_ids와 고정 top_k=5를 AI에 전달합니다.
-결과는 현재 허용 공간·MySQL 존재 여부로 거르고 LINK만 반환합니다. 5개보다 적거나 []일 수 있습니다.
-공간 생략 시 OWNER·EDITOR 전체, 검색 가능 공간이 없으면 AI를 호출하지 않고 [].
-400: 공백 검색어. 403: 지정 공간 VIEWER·비멤버. 404: 지정 공간 없음. 502: AI 호출 실패.
-유사 결과 수는 전체 매칭 건수가 아닙니다.
-
-### AI03. 유사 링크 추천
-
-`GET /api/ai/recommend?bookmarkId=41` — 대상 공간 OWNER·EDITOR.
-bookmarkId는 필수 query입니다. 200 data: SimilarBookmarkResponse[].
-요약이 없으면 []. 제목+요약을 검색어로 사용해 고정 top_k=6으로 검색하고 자기 자신을 제외한 최대 5개를 구성합니다.
-검색 범위는 사용자의 OWNER·EDITOR 전체 공간입니다. FILE·존재하지 않는 결과는 반환하지 않습니다.
-400: FILE 추천 요청. 403: 대상 권한 없음. 404: 대상 없음. 502: AI 호출 실패.
-최종 화면에서 이 기능을 계속 사용할지는 프론트·AI와 확정해야 합니다.
+- 재분석은 202이며 이미 처리 중이면 같은 요청 상태를 반환합니다. 동시 재요청도 직렬화합니다.
+- 의미 검색은 `query` 필수, `spaceId`, `savedFrom`, `savedTo`, `limit` 선택입니다.
+- 날짜는 양 끝 포함, 최대 결과 수는 1~50(기본 10)입니다.
+- 검색 `data`는 `{count, results}` 객체이며 count는 권한·날짜 확인 후 실제 반환 수입니다.
+- VIEWER 공간은 검색·추천·대화 후보에 포함하지 않습니다. 파일은 AI 분석·추천 미지원(400)입니다.
 
 ### C01. AI 분석 결과 콜백
 
-`POST /api/v1/bookmarks/ai-result` — AI 서버 전용, 사용자 JWT 불필요.
-헤더: `X-AI-Callback-Secret: {AI_CALLBACK_SECRET}`.
-설정값이 비어 있으면 **현재 구현은 시크릿 검사를 생략**합니다. 운영에서는 값을 설정하고 AI와 맞춰야 합니다.
+`POST /api/v1/bookmarks/ai-result`, JWT 대신 `X-AI-Callback-Secret`으로 인증합니다.
 
 ```json
-{"bookmark_id":41,"status":"SUCCESS","analysis":{"summary":"예시 요약","category":"개발","tags":["Spring","Java"]}}
+{
+  "bookmark_id": 41,
+  "analysis_request_id": "4f1c2b0e-8a1d-4c55-9a77-2f0c1e6b9d3a",
+  "status": "SUCCESS",
+  "analysis": {"title": "제목", "summary": "요약", "category": "개발", "tags": ["Java"]}
+}
 ```
 
-```json
-{"bookmark_id":41,"status":"FAILED","analysis":null}
-```
-
-200 전체 응답: `{"status":200,"success":true,"message":"analysis result applied"}`.
-400: bookmark_id 누락·status 공백·FILE에 성공 분석 적용. 401: 설정된 시크릿 불일치·누락. 404: 북마크가 삭제됐거나 없음.
-
-- `status="SUCCESS"`이고 analysis가 존재할 때만 성공 처리합니다.
-- 그 외 비어 있지 않은 status·SUCCESS와 analysis=null도 **현재는 FAILED 처리**합니다. 엄격한 상태 enum 검증은 없습니다.
-- 제목 필드·analysis_request_id가 DTO에 없어서 제목 갱신·최신 요청 판별을 하지 않습니다.
-- tags 최대 5개·중첩 analysis 필수값을 Spring DTO가 검증하는 상태는 아닙니다.
-- 삭제된 ID에 200을 반환하거나 중복·지연 콜백을 무시하는 기능은 아직 구현되지 않았습니다.
+- 유효한 제목과 요약·카테고리·태그를 저장합니다. 최신 요청 ID만 반영합니다.
+- 삭제된 ID·이전 요청·중복 결과는 무시하고 200입니다. 삭제된 ID의 벡터 정리도 예약합니다.
+- 10분 지난 PENDING은 FAILED로 전환합니다. 같은 요청의 늦은 성공 결과는 수용합니다.
+- prod는 시크릿 없이 기동할 수 없습니다. AI도 요청 ID와 같은 시크릿 계약을 적용한 뒤 함께 배포해야 합니다.
+- 자세한 서버 간 규격은 [AI 연동 명세](ai-integration-spec.md)를 확인합니다.
 
 ## 5. 연동 시 참고할 점·남은 협의
 
@@ -754,36 +706,35 @@ bookmarkId는 필수 query입니다. 200 data: SimilarBookmarkResponse[].
 
 ### 5-2. Spring → AI 호출 계약 — 프론트용 경로와 구분
 
-아래는 **Spring이 외부 AI 서버에 보내는 요청**입니다. Spring 인바운드 49개 경로에 포함하지 않습니다.
+아래는 Spring → AI 요청이며, 인바운드 64개 조합에 포함하지 않습니다.
 
-| 목적 | AI Method·Path | 현재 Spring 전송 | 상태 |
+| 목적 | AI Method·Path | 전송 | 상태 |
 |---|---|---|---|
-| 링크 분석 | POST `/api/v1/ai/analyze` | `{"bookmark_id":41,"url":"https://example.com"}` | 필수 메타데이터·callback_url 누락 보완 필요 |
-| 의미 검색 | POST `/api/v1/ai/search` | `{"query":"문서","top_k":5,"space_ids":[8]}` | 클라이언트 구현. 실제 AI 연동 검증 대기 |
-| 계정 삭제 개인 공간 벡터 정리 | DELETE `/api/v1/ai/vectors?space_id=8` | `X-AI-Secret: {AI_VECTOR_DELETE_SECRET}` | 204만 완료 처리. 커밋 후 실행·실패 DB 재시도 |
+| 분석 | POST `/api/v1/ai/analyze` | bookmark_id·url·space_id·최초 saved_at·callback_url·analysis_request_id | 콜백으로 완료 |
+| 의미 검색 | POST `/api/v1/ai/search` | query·top_k·space_ids·선택 saved_from/saved_to | 검색 결과 현재 권한·날짜 재확인 |
+| 대화 | POST `/api/v1/ai/chat` | 최근 최대 10개 messages·space_ids·top_k | Spring이 대화 기록·카드 조립 |
+| 링크 벡터 삭제 | DELETE `/api/v1/ai/bookmarks/{id}` | 없음 | 커밋 후 호출·실패 재시도 |
+| 링크 벡터 이동 | PATCH `/api/v1/ai/bookmarks/{id}` | space_id | 커밋 후 호출·실패 재시도 |
+| 계정 삭제 공간 정리 | DELETE `/api/v1/ai/vectors?space_id=8` | X-AI-Secret: AI_VECTOR_DELETE_SECRET | 204만 완료·실패 재시도 |
 
-벡터 삭제 계약은 AI `feat/vector-deletion-api/app/api/vectors.py` 확인 기준입니다.
-콜백 인증 헤더와 벡터 삭제 인증 헤더·환경 변수는 서로 다릅니다.
+콜백 인증과 계정 삭제 벡터 인증은 별도 값입니다. 실제 AI 서버의 경로·인증·요청 ID 지원은 함께 검증해야 합니다.
 
-### 5-3. 코드와 제안을 혼동하면 안 되는 항목
+### 5-3. 구현과 실연동 대기 구분
 
-| 항목 | 현재 코드 | 다음 조치·협업 |
+| 항목 | 통합 코드 | 남은 조치·협업 |
 |---|---|---|
-| 콜백 경로 | `/api/v1/bookmarks/ai-result` | 과거 `/api/ai/summary/callback` 합의와 차이. AI파트와 최신 명세 통일 |
-| 분석 요청 | bookmark_id·url만 전송 | AI파트·북마크 담당자와 callback_url·space_id·최초 saved_at 및 오프셋 전달 |
-| 콜백 결과 | 요약·카테고리·태그·상태, 제목 미반영 | title·요청 ID·중복·지연·삭제 후 결과 정책 구현 |
-| 오래된 PENDING | 자동 시간 초과·분석 작업 영속 복구 없음 | AI파트와 재시작·재시도·시간 초과 정책 |
-| 일반 북마크·공간 벡터 삭제 | API 삭제에 아직 연결 안 됨 | 해당 백엔드 담당자·AI파트와 커밋 후 삭제·재시도·늦은 저장 방지 연결 |
-| 계정 삭제 벡터 | 개인 공간 ID를 DB 작업으로 예약, 실패 재시도 | AI API 배포·AI_VECTOR_DELETE_SECRET·실제 장애 복구 검증 |
-| 라이브러리 AI 검색 | library_id 전송·벡터 필터 없음 | AI파트와 메타데이터·폴더 이동 동기화 필요성 합의. 무조건 필드 추가하면 안 됨 |
-| 태그 페이지 검증 | PageRequest 범위 오류를 400으로 정규화하지 않음, 최대 크기 검사 없음 | 현재 잘못된 숫자 범위는 500 가능. 정상 요청은 page≥0·size>0로 제한해서 사용하고 코드 보완 |
-| 응답 시각 | LocalDateTime·Instant가 혼재 | 프론트·AI와 시간대 계약 통일. 이번 문서에서 코드에 없는 오프셋을 붙이지 않음 |
-| 카드 필드 | 요약 목록에 url·저장 시각·저장자·썸네일·댓글 개수 없음 | 프론트·북마크 담당자와 목록 DTO 확장. 현재 필드가 있다고 가정하지 않음 |
-| 메일 초대 | SMTP 연결·상태 기록·수동 재발급 | 발신 계정·실제 수신 검증 대기. 자동 재시도·영속 메일 큐는 없음 |
-| 알림 | 앱 내 목록·기본문구·이동 대상 | 프론트 연결. 댓글 API는 담당자 이벤트 발행 필요. 실시간 푸시는 미구현 |
-| 파일 | 로컬·PDF/PNG/JPEG·10 MiB | 운영 저장소·S3·백업·보관 기간은 회의에서 결정 |
-| 파일/이미지 AI·대화 첨부 | 저장·권한만 구현 | 실제 대화방·메시지 연결·분석/검색은 AI·대화 담당자와 추가 구현 |
-| 신규 API | 댓글·대화·다중 삭제/이동·외부 공개 공유 없음 | 담당·요청·응답 확정 후 구현. 이 문서에 실행 가능한 경로로 기재하지 않음 |
+| 분석·콜백 | 메타데이터·제목·요청 ID·중복/지연 처리·10분 시간 초과 | AI와 실제 분석·콜백, 재시작 복구 확인 |
+| 삭제·이동 벡터 | 일반 링크·공간 삭제 및 계정 삭제 작업 큐 연결 | AI 경로·인증·늦은 재저장 방지 실검증 |
+| 의미 검색 | 허용 공간·날짜·결과 수 구현 | 프론트의 객체 응답 전환, AI 날짜 필터 실연동 |
+| 카드 | URL·저장 시각·저장자·댓글·폴더·파일 필드 | 썸네일 등 추가 화면 필드는 별도 합의 |
+| 댓글·대화 | CRUD·알림 이벤트·보관함·권한 확인 | 프론트·AI 실연동, 파일 첨부 연결 |
+| 파일 공유 | 파일 저장·조회·이동·다중 삭제 구현, 복사는 400 | 복사 정책·저장소 복제 별도 확정 |
+| 라이브러리 AI 검색 | library_id 전송·벡터 필터 없음 | AI와 메타데이터·폴더 동기화 계약 합의 |
+| 태그 | OWNER/EDITOR 범위·page≥0·size 1~100 | 프론트 연결 |
+| 초대 | SMTP 연결·상태 기록·수동 재발급 | 발신 계정·실제 수신 확인. 자동 메일 큐 없음 |
+| 파일 저장소 | 로컬 영속 볼륨·권한·백업 대상 | 운영 저장소·보관 기간·용량 정책 확정 |
+| 배포 | CI 통과 후 이미지 배포·앱 기동/상태 실패 롤백 | 서버·도메인·시크릿·실제 Actions·백업 복구 확인 |
+| 외부 공개 공유 | 미지원 | 로그인 없는 공유는 별도 기능으로 합의 |
 
 ### 5-4. 프론트 전달 사항
 
@@ -855,11 +806,11 @@ bookmarkId는 필수 query입니다. 200 data: SimilarBookmarkResponse[].
 
 ### 7-1. 현재 확인한 결과
 
-- 2026-11-23 현재 작업 코드의 **전용 MySQL 8.4.11 테스트 145개 통과, bootJar 빌드 성공** 기록 기준입니다.
+- 2026-12-14 최종 통합 테스트 결과·빌드는 [통합 문서](team-backend-integration.md)에 기록합니다. 주 테스트는 전용 MySQL 8.4.11, JPA 슬라이스는 내장 DB를 사용합니다.
 - 별도 테스트 스키마에서 역할 전환·초대·라이브러리·파일·알림·계정 마이그레이션을 검증했습니다.
 - 실제 프론트·AI·SMTP·운영 저장소의 연결까지 완료됐다는 뜻은 아닙니다.
-- 이 문서 작성 과정에서는 API 구현·계정·실제 개발/운영 DB를 변경하지 않습니다.
-- 문서 자체는 컨트롤러의 **49개 경로와 목록을 대조**하고 **JSON 예시 16개를 파싱**해 확인했습니다. 문서 변경을 위해 전체 기능 테스트를 다시 실행한 것은 아닙니다.
+- 기존 로컬 ssok_server 및 운영 DB는 이번 후속 통합에서 변경하지 않았습니다.
+- 최종 JAR의 OpenAPI와 **64개 메서드·경로 조합**을 대조했습니다. 북마크·AI 상세 문서의 JSON 예시 18개도 파싱했습니다.
 
 ### 7-2. 실제 통합 테스트에서 확인할 항목
 
@@ -881,12 +832,14 @@ bookmarkId는 필수 query입니다. 200 data: SimilarBookmarkResponse[].
 
 | 순서 | SQL | 목적 |
 |---|---|---|
+| 0 (필요 시) | scripts/mysql/20261124_legacy_bookmark_baseline.sql | 구형 category·analysis_status 보완 |
 | 1 | scripts/mysql/20261122_space_roles.sql | 기존 MEMBER를 EDITOR로 전환 |
 | 2 | scripts/mysql/20261123_space_invitations.sql | 초대 테이블 |
 | 3 | scripts/mysql/20261123_libraries.sql | 폴더·선택적 연결 |
 | 4 | scripts/mysql/20261123_file_attachments.sql | 파일·정리 작업·FILE/NOT_SUPPORTED |
 | 5 | scripts/mysql/20261123_notifications.sql | 알림·마지막 로그인 시각 |
 | 6 | scripts/mysql/20261123_onboarding_account.sql | 설문·세션·계정 정리 작업 |
+| 7 | scripts/mysql/20261214_team_backend_integration.sql | AI 요청·저장자·댓글·대화·벡터 작업 |
 
 기존 스키마를 확인하고 백업 후 새 앱 시작 전에 적용합니다. 자동 실행·자동 롤백되지 않으며 MySQL DDL은 자동 커밋됩니다.
 역할 전환 전후 구버전 앱의 쓰기를 중단해야 합니다. 운영 반영·구형 JWT 재로그인 안내·복구 절차를 함께 확인합니다.

@@ -130,7 +130,8 @@ class SpaceRolePermissionsTest {
     void globalSearchWithOnlyViewerMembershipReturnsNoResultsWithoutCallingAi() throws Exception {
         mvc.perform(post("/api/ai/search").with(as(viewer)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"query\":\"shared\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.count").value(0))
+                .andExpect(jsonPath("$.data.results").isEmpty());
         mvc.perform(get("/api/tags").with(as(viewer)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
         verifyNoInteractions(ai);
@@ -143,14 +144,15 @@ class SpaceRolePermissionsTest {
         Bookmark viewedBookmark = bookmark(viewed, "viewed");
         Space foreign = spaces.save(Space.builder().name("foreign").type(SpaceType.TEAM).owner(outsider).build());
         Bookmark foreignBookmark = bookmark(foreign, "foreign");
-        when(ai.search(anyString(), anyInt(), anyList())).thenReturn(List.of(
+        when(ai.search(org.mockito.ArgumentMatchers.any(com.ssok.server.domain.ai.client.dto.AiSearchRequest.class))).thenReturn(List.of(
                 new Result(viewedBookmark.getId(), 0.99), new Result(foreignBookmark.getId(), 0.98),
                 new Result(bookmark.getId(), 0.8)));
         mvc.perform(post("/api/ai/search").with(as(editor)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"query\":\"shared\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].bookmarkId").value(bookmark.getId()));
-        verify(ai).search("shared", 5, List.of(space.getId()));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.results[0].bookmarkId").value(bookmark.getId()));
+        verify(ai).search(org.mockito.ArgumentMatchers.argThat(request -> request.query().equals("shared")
+                && request.topK() == 10 && request.spaceIds().equals(List.of(space.getId()))));
         mvc.perform(get("/api/tags/shared/bookmarks").with(as(editor)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1));
     }

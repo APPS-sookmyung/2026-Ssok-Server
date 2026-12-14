@@ -60,6 +60,9 @@ class TeamIntegrationPolicyTest {
         mvc.perform(post("/api/bookmarks/bulk-delete").with(as(viewer)).contentType("application/json")
                 .content("{\"bookmarkIds\":[" + bookmarkId + "]}"))
                 .andExpect(status().isForbidden());
+        mvc.perform(post("/api/bookmarks/share").with(as(viewer)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "],\"targetSpaceId\":" + spaceId + "}"))
+                .andExpect(status().isForbidden());
         mvc.perform(patch("/api/bookmarks/move").with(as(viewer)).contentType("application/json")
                 .content("{\"bookmarkIds\":[" + bookmarkId + "],\"targetSpaceId\":" + spaceId + "}"))
                 .andExpect(status().isForbidden());
@@ -70,6 +73,26 @@ class TeamIntegrationPolicyTest {
                 .content("{\"message\":\"find\",\"spaceId\":" + spaceId + "}"))
                 .andExpect(status().isForbidden());
         assertThat(bookmarks.existsById(bookmarkId)).isTrue();
+        verifyNoInteractions(ai);
+    }
+
+    @Test void shareRequiresWritePermissionOnSourceEvenWhenTargetIsOwned() throws Exception {
+        var target = spaces.save(Space.builder().name("personal").type(SpaceType.PERSONAL).owner(viewer).build());
+        membership(target, viewer, SpaceRole.OWNER);
+        mvc.perform(post("/api/bookmarks/share").with(as(viewer)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "],\"targetSpaceId\":" + target.getId() + "}"))
+                .andExpect(status().isForbidden());
+        assertThat(bookmarks.countBySpaceId(target.getId())).isZero();
+        verifyNoInteractions(ai);
+    }
+
+    @Test void shareRequiresWritePermissionOnTargetEvenWhenSourceIsWritable() throws Exception {
+        var target = spaces.save(Space.builder().name("viewer-target").type(SpaceType.TEAM).owner(owner).build());
+        membership(target, owner, SpaceRole.OWNER); membership(target, editor, SpaceRole.VIEWER);
+        mvc.perform(post("/api/bookmarks/share").with(as(editor)).contentType("application/json")
+                .content("{\"bookmarkIds\":[" + bookmarkId + "],\"targetSpaceId\":" + target.getId() + "}"))
+                .andExpect(status().isForbidden());
+        assertThat(bookmarks.countBySpaceId(target.getId())).isZero();
         verifyNoInteractions(ai);
     }
 

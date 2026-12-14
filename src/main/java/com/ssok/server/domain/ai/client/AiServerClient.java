@@ -55,12 +55,16 @@ public class AiServerClient {
     }
 
     public List<AiSearchResponse.Result> search(String query, int topK, List<Long> spaceIds) {
-        if (spaceIds.isEmpty()) return List.of();
+        return search(new AiSearchRequest(query, topK, spaceIds));
+    }
+
+    public List<AiSearchResponse.Result> search(AiSearchRequest request) {
+        if (request.spaceIds().isEmpty()) return List.of();
         try {
             AiSearchResponse response = aiRestClient.post()
                     .uri("/api/v1/ai/search")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(new AiSearchRequest(query, topK, spaceIds))
+                    .body(request)
                     .retrieve()
                     .body(AiSearchResponse.class);
 

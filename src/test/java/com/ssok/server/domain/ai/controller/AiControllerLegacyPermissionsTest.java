@@ -113,7 +113,7 @@ class AiControllerLegacyPermissionsTest {
 
     @Test
     void 의미_기반_검색은_AI_서버의_순서를_유지하고_없는_북마크는_제외한다() throws Exception {
-        given(aiServerClient.search(eq("자바 프레임워크"), anyInt(), anyList())).willReturn(List.of(
+        given(aiServerClient.search(org.mockito.ArgumentMatchers.any(com.ssok.server.domain.ai.client.dto.AiSearchRequest.class))).willReturn(List.of(
                 new Result(github.getId(), 0.9),
                 new Result(999_999L, 0.8),
                 new Result(spring.getId(), 0.7)));
@@ -122,17 +122,17 @@ class AiControllerLegacyPermissionsTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new SemanticSearchRequest("자바 프레임워크"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(2))
-                .andExpect(jsonPath("$.data[0].bookmarkId").value(github.getId()))
-                .andExpect(jsonPath("$.data[0].url").value("https://github.com"))
-                .andExpect(jsonPath("$.data[0].similarity").value(0.9))
-                .andExpect(jsonPath("$.data[1].bookmarkId").value(spring.getId()))
-                .andExpect(jsonPath("$.data[1].summary").value("Java 웹 프레임워크"));
+                .andExpect(jsonPath("$.data.results.length()").value(2))
+                .andExpect(jsonPath("$.data.results[0].bookmarkId").value(github.getId()))
+                .andExpect(jsonPath("$.data.results[0].url").value("https://github.com"))
+                .andExpect(jsonPath("$.data.results[0].similarity").value(0.9))
+                .andExpect(jsonPath("$.data.results[1].bookmarkId").value(spring.getId()))
+                .andExpect(jsonPath("$.data.results[1].summary").value("Java 웹 프레임워크"));
     }
 
     @Test
     void AI_서버_장애_시_502를_반환한다() throws Exception {
-        given(aiServerClient.search(anyString(), anyInt(), anyList())).willThrow(new AiServerException("down", null));
+        given(aiServerClient.search(org.mockito.ArgumentMatchers.any(com.ssok.server.domain.ai.client.dto.AiSearchRequest.class))).willThrow(new AiServerException("down", null));
 
         mockMvc.perform(post("/api/ai/search")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -143,7 +143,7 @@ class AiControllerLegacyPermissionsTest {
 
     @Test
     void 유사_사이트를_추천받으면_자기_자신은_제외된다() throws Exception {
-        given(aiServerClient.search(anyString(), anyInt(), anyList())).willReturn(List.of(
+        given(aiServerClient.search(org.mockito.ArgumentMatchers.any(com.ssok.server.domain.ai.client.dto.AiSearchRequest.class))).willReturn(List.of(
                 new Result(spring.getId(), 1.0),
                 new Result(github.getId(), 0.6)));
 

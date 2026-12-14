@@ -6,6 +6,7 @@ import com.ssok.server.common.exception.SpaceNotFoundException;
 import com.ssok.server.common.exception.UnauthenticatedException;
 import com.ssok.server.common.util.TimeFormatter;
 import com.ssok.server.domain.ai.vector.VectorSyncService;
+import com.ssok.server.domain.bookmark.dto.AnalysisStatusDto;
 import com.ssok.server.domain.bookmark.dto.BookmarkBulkResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkDetailResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkListResponse;
@@ -13,6 +14,7 @@ import com.ssok.server.domain.bookmark.dto.BookmarkLookupDto;
 import com.ssok.server.domain.bookmark.dto.BookmarkSaveRequest;
 import com.ssok.server.domain.bookmark.dto.BookmarkSaveResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkSaverDto;
+import com.ssok.server.domain.bookmark.dto.BookmarkShareResponse;
 import com.ssok.server.domain.bookmark.dto.BookmarkSort;
 import com.ssok.server.domain.bookmark.dto.BookmarkSummaryDto;
 import com.ssok.server.domain.bookmark.entity.Bookmark;
@@ -26,7 +28,9 @@ import com.ssok.server.domain.space.service.SpaceAccessService;
 import com.ssok.server.domain.user.entity.User;
 import com.ssok.server.domain.user.repository.UserRepository;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -43,6 +47,7 @@ public class BookmarkService {
 
     public static final int MAX_PAGE_SIZE = 100;
     public static final int MAX_RECENT_SIZE = 50;
+    public static final int MAX_STATUS_IDS = 50;
 
     private final BookmarkRepository bookmarkRepository;
     private final SpaceRepository spaceRepository;
@@ -139,6 +144,22 @@ public class BookmarkService {
     }
 
     /**
+     * 여러 북마크의 분석 상태. 삭제됐거나 볼 수 없는 북마크는 결과에서 빠진다(오류로 처리하지 않음).
+     */
+    @Transactional(readOnly = true)
+    public List<AnalysisStatusDto> analysisStatuses(Long userId, List<Long> bookmarkIds) {
+        if (bookmarkIds.isEmpty() || bookmarkIds.size() > MAX_STATUS_IDS) {
+            throw new InvalidRequestException("ids must contain 1 to " + MAX_STATUS_IDS + " bookmark ids");
+        }
+        Set<Long> spaceIds = new HashSet<>(spaceAccessService.getAccessibleSpaceIds(userId));
+
+        return bookmarkRepository.findWithSpaceByIdIn(new HashSet<>(bookmarkIds)).stream()
+                .filter(bookmark -> spaceIds.contains(bookmark.getSpace().getId()))
+                .map(AnalysisStatusDto::from)
+                .toList();
+    }
+
+    /**
      * 내가 속한 스페이스에 같은 URL이 저장돼 있는지 찾는다. 끝의 '/' 유무는 같은 주소로 본다.
      */
     @Transactional(readOnly = true)
@@ -191,6 +212,39 @@ public class BookmarkService {
                 .filter(b -> b.getType() != com.ssok.server.domain.bookmark.entity.BookmarkType.FILE)
                 .map(Bookmark::getId).toList());
         return BookmarkBulkResponse.of(moving.stream().map(Bookmark::getId).toList());
+    }
+
+    /**
+     * 북마크를 다른 스페이스로 공유(복사)한다. 원본은 그대로 남는다.
+     * 원본·대상 스페이스 모두의 멤버여야 하고, 하나라도 없거나 권한이 없으면 아무것도 공유하지 않는다.
+     * 대상 스페이스에 같은 URL이 이미 있거나 요청 안에서 URL이 겹치면 건너뛴다.
+     */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public BookmarkShareResponse share(Long userId, List<Long> bookmarkIds, Long targetSpaceId) {
+        List<Bookmark> sources = loadWritable(userId, bookmarkIds, targetSpaceId);
+        if (sources.stream().anyMatch(b -> b.getType() == com.ssok.server.domain.bookmark.entity.BookmarkType.FILE)) {
+            throw new InvalidRequestException("file bookmarks cannot be shared yet");
+        }
+        Space target = spaceRepository.getReferenceById(targetSpaceId);
+        User sharer = userRepository.findById(userId)
+                .orElseThrow(() -> new UnauthenticatedException("authentication required"));
+
+        Set<String> taken = new HashSet<>(bookmarkRepository.findExistingUrls(
+                targetSpaceId, sources.stream().map(Bookmark::getUrl).toList()));
+
+        List<BookmarkShareResponse.Shared> shared = new ArrayList<>();
+        List<Long> skipped = new ArrayList<>();
+        for (Bookmark source : sources) {
+            if (!taken.add(source.getUrl())) {
+                skipped.add(source.getId());
+                continue;
+            }
+            Bookmark copy = bookmarkRepository.saveAndFlush(source.copyTo(target, sharer));
+            eventPublisher.publishEvent(BookmarkAnalysisRequestedEvent.from(copy));
+            shared.add(new BookmarkShareResponse.Shared(source.getId(), copy.getId()));
+        }
+
+        return new BookmarkShareResponse(shared, skipped);
     }
 
     @Transactional
